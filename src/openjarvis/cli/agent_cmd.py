@@ -331,6 +331,116 @@ def templates() -> None:
         console.print(f"[red]Error: {exc}[/red]")
 
 
+COMPANY_TEMPLATE_PREFIX = "company_"
+
+
+@agent.command("company")
+@click.option(
+    "--instruction",
+    "-i",
+    prompt=(
+        "Describe your company (name, what you sell, team size, goals for this quarter)"
+    ),
+    help=(
+        "Company context given to every department agent "
+        "(name, what you sell, goals, priorities)."
+    ),
+)
+@click.option(
+    "--only",
+    multiple=True,
+    help=(
+        "Create only these departments, by template ID without the "
+        "'company_' prefix (e.g. --only finance --only sales). Repeatable."
+    ),
+)
+@click.option(
+    "--timezone",
+    "timezone_name",
+    default=None,
+    help="IANA timezone for cron schedules, e.g. Europe/London.",
+)
+@click.option(
+    "--manual",
+    is_flag=True,
+    help="Create the agents without schedules; run them with `jarvis agents run`.",
+)
+def company(
+    instruction: str,
+    only: tuple[str, ...],
+    timezone_name: Optional[str],
+    manual: bool,
+) -> None:
+    """Create the company-management team: one agent per department.
+
+    Agents that already exist (same name) are skipped, so this is safe to
+    re-run after adding departments.
+    """
+    console = Console(stderr=True)
+    from openjarvis.agents.manager import AgentManager
+
+    tpls = [
+        t
+        for t in AgentManager.list_templates()
+        if str(t.get("id", "")).startswith(COMPANY_TEMPLATE_PREFIX)
+    ]
+    if only:
+        wanted = {
+            o if o.startswith(COMPANY_TEMPLATE_PREFIX) else COMPANY_TEMPLATE_PREFIX + o
+            for o in only
+        }
+        unknown = wanted - {t["id"] for t in tpls}
+        if unknown:
+            console.print(
+                "[red]Unknown department(s):[/red] "
+                + escape(", ".join(sorted(unknown)))
+            )
+            raise SystemExit(1)
+        tpls = [t for t in tpls if t["id"] in wanted]
+    if not tpls:
+        console.print("[red]No company templates found.[/red]")
+        raise SystemExit(1)
+
+    instruction = instruction.strip()
+    if not instruction:
+        console.print(
+            "[red]A company description is required[/red] so each agent "
+            "knows what it is working on."
+        )
+        raise SystemExit(1)
+
+    mgr = _get_manager()
+    existing = {a["name"] for a in mgr.list_agents(include_archived=False)}
+    overrides: dict = {"instruction": instruction}
+    if timezone_name:
+        overrides["timezone"] = timezone_name
+    if manual:
+        overrides.update({"schedule_type": "manual", "schedule_value": ""})
+
+    table = Table(title="Company Agents")
+    table.add_column("Agent", style="green")
+    table.add_column("ID", style="cyan")
+    table.add_column("Schedule", style="yellow")
+    for tpl in sorted(tpls, key=lambda t: t["id"]):
+        name = tpl["name"]
+        if name in existing:
+            table.add_row(name, "[dim]exists, skipped[/dim]", "")
+            continue
+        created = mgr.create_from_template(tpl["id"], name, overrides=dict(overrides))
+        cfg = created.get("config", {})
+        schedule = cfg.get("schedule_type", "manual")
+        if cfg.get("schedule_value"):
+            schedule += f" {cfg['schedule_value']}"
+        table.add_row(name, created["id"], schedule)
+    console.print(table)
+    console.print(
+        "Reports are written to [cyan]company/reports/<department>/latest.md[/cyan] "
+        "in the agents' file sandbox. Start the scheduler with "
+        "[cyan]jarvis serve[/cyan] or run one now with "
+        "[cyan]jarvis agents run <ID>[/cyan]."
+    )
+
+
 def _get_system():
     """Build a JarvisSystem for CLI commands that need scheduler/executor."""
     from openjarvis.system import SystemBuilder
