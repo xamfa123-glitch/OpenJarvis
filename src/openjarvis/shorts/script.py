@@ -42,45 +42,94 @@ No invented quotes.
 - Plain spoken English, no emojis, no hashtags in the lines.
 """
 
+MOTIONS = ("pop", "slide", "drop", "swing", "rain", "cards")
+BACKGROUNDS = ("warm", "dark", "blue", "red")
+
 OUTPUT_SPEC = """\
 Return ONLY a JSON object, no prose, with these keys:
 {
   "title": "YouTube title, under 70 characters, curiosity-driven",
   "on_screen_title": "2 to 4 word banner shown at the top, uppercase",
-  "lines": ["narration line 1", "..."],
-  "visuals": ["one short cut-out scene description per line", "..."],
+  "scenes": [
+    {
+      "narration": "one spoken line",
+      "props": ["1 to 3 emoji to draw as paper cut-outs, e.g. \U0001f528"],
+      "stamp": "optional 1 to 2 word stamp like 1881 or CH. 4, or empty",
+      "motion": "one of pop, slide, drop, swing, rain, cards",
+      "bg": "one of warm, dark, blue, red (dark for grim beats)"
+    }
+  ],
   "description": "1 to 2 sentence YouTube description",
   "tags": ["5 to 10 lowercase tags"]
 }
-"lines" and "visuals" must have the same length.
 """
+
+
+def _clean_scene(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, str):
+        raw = {"narration": raw}
+    scene: Dict[str, Any] = {"narration": str(raw.get("narration", "")).strip()}
+    props = [str(p).strip() for p in raw.get("props") or [] if str(p).strip()]
+    if props:
+        scene["props"] = props[:3]
+    stamp = str(raw.get("stamp") or "").strip()
+    if stamp:
+        scene["stamp"] = stamp
+    if raw.get("motion") in MOTIONS:
+        scene["motion"] = raw["motion"]
+    if raw.get("bg") in BACKGROUNDS:
+        scene["bg"] = raw["bg"]
+    for key in ("image", "image_prompt"):
+        if raw.get(key):
+            scene[key] = str(raw[key])
+    return scene
 
 
 @dataclass
 class Script:
+    """A Short's script.
+
+    ``to_dict()`` is the renderer input: ``title``, ``hook`` (the twist line,
+    same as the first scene's narration) and ``scenes`` with optional
+    ``props`` / ``stamp`` / ``motion`` / ``bg`` per scene.
+    """
+
     topic: str
     title: str
     on_screen_title: str
-    lines: List[str]
-    visuals: List[str] = field(default_factory=list)
+    scenes: List[Dict[str, Any]]
     description: str = ""
     tags: List[str] = field(default_factory=list)
+
+    @property
+    def lines(self) -> List[str]:
+        return [sc["narration"] for sc in self.scenes]
+
+    @property
+    def hook(self) -> str:
+        return self.lines[0] if self.scenes else ""
 
     @property
     def word_count(self) -> int:
         return sum(len(line.split()) for line in self.lines)
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d["hook"] = self.hook
+        d["lines"] = self.lines
+        return d
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Script":
+        raw_scenes = d.get("scenes")
+        if raw_scenes is None:
+            raw_scenes = d["lines"]
+        scenes = [_clean_scene(x) for x in raw_scenes]
         return cls(
             topic=d.get("topic", ""),
             title=str(d["title"]).strip(),
             on_screen_title=str(d.get("on_screen_title", "")).strip(),
-            lines=[str(x).strip() for x in d["lines"] if str(x).strip()],
-            visuals=[str(x).strip() for x in d.get("visuals", [])],
+            scenes=[sc for sc in scenes if sc["narration"]],
             description=str(d.get("description", "")).strip(),
             tags=[str(x).strip() for x in d.get("tags", []) if str(x).strip()],
         )
@@ -145,8 +194,8 @@ def validate(script: Script) -> List[str]:
         problems.append(f"{wc} words, need {MIN_WORDS}-{MAX_WORDS}")
     if script.lines and len(script.lines[0].split()) > 14:
         problems.append("first line (the twist) is longer than 14 words")
-    if script.visuals and len(script.visuals) != n:
-        problems.append("visuals and lines have different lengths")
+    if script.scenes and not any("props" in sc for sc in script.scenes):
+        problems.append("no scene has props; add 1 to 3 emoji per scene")
     return problems
 
 
@@ -154,7 +203,7 @@ def parse_script(topic: str, text: str) -> Script:
     data = _extract_json(text)
     try:
         script = Script.from_dict({**data, "topic": topic})
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, AttributeError) as exc:
         raise ScriptError(f"missing field: {exc}") from exc
     return script
 

@@ -15,7 +15,7 @@ topic queue ──> script (LLM) ──> render (MP4) ──> upload (Zapier You
 |--------|----------------------------------------|--------|
 | Topic  | `openjarvis/shorts/topics.py`          | Done. File-backed queue seeded with 20 twist-first subjects. A topic is marked used only after a successful run. |
 | Script | `openjarvis/shorts/script.py`          | Done. Prompts the configured OpenJarvis LLM with the channel style guide, validates length (70 to 130 words, 6 to 12 lines, twist line under 14 words) and re-asks with feedback up to 3 times. |
-| Render | `render_short(script: dict, out_path) -> Path` | Plug-in. Default `openjarvis.shorts.render:render_short`. Being made reusable from `shorts-pipeline/pinocchio` (Kokoro TTS + PIL cut-outs + ffmpeg). |
+| Render | `render_short(script: dict, out_path, **opts) -> Path` | Plug-in. Default `openjarvis.shorts.render:render_short` (branch `claude/project-thread-sa1c7d`). Being made reusable from `shorts-pipeline/pinocchio` (Kokoro TTS + PIL cut-outs + ffmpeg). |
 | Upload | `upload_short(video_path, title, description, tags, privacy="private") -> str` | Plug-in. Default `openjarvis.shorts.upload:upload_short`. Hosts the MP4 at a public URL and calls the Zapier YouTube Upload Video action. |
 
 Render and upload can be swapped without code changes using
@@ -24,9 +24,11 @@ Render and upload can be swapped without code changes using
 installed, a run that needs them stops with a clear "not installed" message;
 `--until script` works today.
 
-`lines.json` is the same format the Pinocchio renderer reads (a JSON list of
-narration lines), and `script.json` adds a visual hint per line, the
-on-screen title, YouTube title, description and tags.
+`script.json` is the renderer input: `title`, `hook` (the twist line) and
+`scenes`, each with `narration` plus optional `props` (emoji drawn as paper
+cut-outs), `stamp` (e.g. "1881"), `motion` (pop, slide, drop, swing, rain,
+cards) and `bg` (warm, dark, blue, red). The LLM is asked for all of these.
+`lines.json` is the plain list of narration lines the Pinocchio scripts read.
 
 ## Commands
 

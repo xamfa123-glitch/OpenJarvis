@@ -27,10 +27,18 @@ GOOD = {
         "The fairy, the whale, the real boy. All of it was a sequel.",
         "So which ending is better? The one he earned, or the one readers demanded?",
     ],
-    "visuals": ["scene"] * 9,
     "description": "The first Pinocchio ended very differently.",
     "tags": ["pinocchio", "collodi"],
 }
+
+
+GOOD["scenes"] = [
+    {"narration": line, "props": ["\U0001f528"], "motion": "pop", "bg": "warm"}
+    for line in GOOD.pop("lines")
+]
+GOOD["scenes"][2]["stamp"] = "1881"
+GOOD["scenes"][4]["bg"] = "nope"
+LINES = [sc["narration"] for sc in GOOD["scenes"]]
 
 
 def fake_ask(replies):
@@ -51,10 +59,14 @@ def test_write_script_parses_fenced_json():
     assert s.title == GOOD["title"]
     assert len(s.lines) == 9
     assert validate(s) == []
+    d = s.to_dict()
+    assert d["hook"] == LINES[0]
+    assert d["scenes"][2]["stamp"] == "1881"
+    assert "bg" not in d["scenes"][4]  # invalid value dropped
 
 
 def test_write_script_retries_with_feedback():
-    short = {**GOOD, "lines": GOOD["lines"][:3], "visuals": ["x"] * 3}
+    short = {**GOOD, "scenes": GOOD["scenes"][:3]}
     ask = fake_ask(["not json", json.dumps(short), json.dumps(GOOD)])
     s = write_script("Pinocchio", ask)
     assert s.word_count > 70
@@ -83,7 +95,7 @@ def test_run_until_script_writes_files_and_consumes_topic(tmp_path):
     ask = fake_ask([json.dumps(GOOD)])
     r = run_pipeline(until="script", home=tmp_path, ask=ask)
     assert r.stages_done == ["script"]
-    assert json.loads((r.out_dir / "lines.json").read_text()) == GOOD["lines"]
+    assert json.loads((r.out_dir / "lines.json").read_text()) == LINES
     assert (r.out_dir / "run.json").exists()
     assert TopicBank(tmp_path / "topics.json").peek() == SEED_TOPICS[1]
 
@@ -106,7 +118,7 @@ def test_full_run_with_plugged_in_stages(tmp_path, monkeypatch):
     calls = {}
 
     def render_short(script, out_path: Path):
-        calls["render"] = script["lines"]
+        calls["render"] = [sc["narration"] for sc in script["scenes"]]
         out_path.write_bytes(b"mp4")
         return out_path
 
@@ -127,7 +139,7 @@ def test_full_run_with_plugged_in_stages(tmp_path, monkeypatch):
     )
     assert r.stages_done == ["script", "render", "upload"]
     assert r.upload_ref == "https://youtu.be/abc"
-    assert calls["render"] == GOOD["lines"]
+    assert calls["render"] == LINES
     assert calls["upload"][3] == "private"
     assert "#shorts" in calls["upload"][2]
     # explicit topic leaves the queue untouched
