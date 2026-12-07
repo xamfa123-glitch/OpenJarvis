@@ -218,7 +218,13 @@ class TaskScheduler:
         error_text = ""
 
         try:
-            if self._system is not None:
+            meta = task.metadata or {}
+            if meta.get("action") == "shorts_run":
+                # Deterministic pipeline run, not an LLM prompt.
+                from openjarvis.shorts.pipeline import run_from_task_metadata
+
+                result_text = run_from_task_metadata(meta, self._system)
+            elif self._system is not None:
                 raw_tools = (
                     task.tools
                     if isinstance(task.tools, list)
