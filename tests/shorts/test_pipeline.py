@@ -33,11 +33,9 @@ GOOD = {
 
 
 GOOD["scenes"] = [
-    {"narration": line, "props": ["\U0001f528"], "motion": "pop", "bg": "warm"}
+    {"narration": line, "video_prompt": "cinematic shot", "props": ["x"]}
     for line in GOOD.pop("lines")
 ]
-GOOD["scenes"][2]["stamp"] = "1881"
-GOOD["scenes"][4]["bg"] = "nope"
 LINES = [sc["narration"] for sc in GOOD["scenes"]]
 
 
@@ -61,8 +59,8 @@ def test_write_script_parses_fenced_json():
     assert validate(s) == []
     d = s.to_dict()
     assert d["hook"] == LINES[0]
-    assert d["scenes"][2]["stamp"] == "1881"
-    assert "bg" not in d["scenes"][4]  # invalid value dropped
+    assert d["scenes"][2]["video_prompt"] == "cinematic shot"
+    assert "props" not in d["scenes"][0]  # unknown keys dropped
 
 
 def test_write_script_retries_with_feedback():
@@ -119,6 +117,8 @@ def test_full_run_with_plugged_in_stages(tmp_path, monkeypatch):
 
     def render_short(script, out_path: Path):
         calls["render"] = [sc["narration"] for sc in script["scenes"]]
+        calls["clips"] = [sc.get("clip") for sc in script["scenes"]]
+        calls["music"] = script.get("music")
         out_path.write_bytes(b"mp4")
         return out_path
 
@@ -126,6 +126,13 @@ def test_full_run_with_plugged_in_stages(tmp_path, monkeypatch):
         calls["upload"] = (video_path.name, title, description, privacy)
         return "https://youtu.be/abc"
 
+    def fetch_media(script, out_dir):
+        for i, sc in enumerate(script["scenes"]):
+            sc["clip"] = str(out_dir / f"clip{i}.mp4")
+        script["music"] = "bed.mp3"
+        return script
+
+    mod.fetch_media = fetch_media
     mod.render_short = render_short
     mod.upload_short = upload_short
     monkeypatch.setitem(sys.modules, "fake_shorts_stages", mod)
@@ -134,10 +141,12 @@ def test_full_run_with_plugged_in_stages(tmp_path, monkeypatch):
         topic="Pinocchio",
         home=tmp_path,
         ask=fake_ask([json.dumps(GOOD)]),
+        media="fake_shorts_stages:fetch_media",
         renderer="fake_shorts_stages:render_short",
         uploader="fake_shorts_stages:upload_short",
     )
-    assert r.stages_done == ["script", "render", "upload"]
+    assert r.stages_done == ["script", "media", "render", "upload"]
+    assert all(calls["clips"]) and calls["music"] == "bed.mp3"
     assert r.upload_ref == "https://youtu.be/abc"
     assert calls["render"] == LINES
     assert calls["upload"][3] == "private"

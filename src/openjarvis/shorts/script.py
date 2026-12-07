@@ -3,7 +3,7 @@
 The output matches what the existing renderer consumes: ``lines.json`` is a
 JSON list of narration lines (one caption/scene beat each), as used by
 ``shorts-pipeline/pinocchio``. ``script.json`` holds the full record,
-including per-line visual hints and upload metadata.
+including per-scene video prompts and upload metadata.
 """
 
 from __future__ import annotations
@@ -42,9 +42,6 @@ No invented quotes.
 - Plain spoken English, no emojis, no hashtags in the lines.
 """
 
-MOTIONS = ("pop", "slide", "drop", "swing", "rain", "cards")
-BACKGROUNDS = ("warm", "dark", "blue", "red")
-
 OUTPUT_SPEC = """\
 Return ONLY a JSON object, no prose, with these keys:
 {
@@ -53,10 +50,9 @@ Return ONLY a JSON object, no prose, with these keys:
   "scenes": [
     {
       "narration": "one spoken line",
-      "props": ["1 to 3 emoji to draw as paper cut-outs, e.g. \U0001f528"],
-      "stamp": "optional 1 to 2 word stamp like 1881 or CH. 4, or empty",
-      "motion": "one of pop, slide, drop, swing, rain, cards",
-      "bg": "one of warm, dark, blue, red (dark for grim beats)"
+      "video_prompt": "prompt for a 3 to 6 second AI video clip of this line: \
+cinematic, photoreal, vertical 9:16, one clear subject and action, period-\
+accurate setting, no text or captions in frame"
     }
   ],
   "description": "1 to 2 sentence YouTube description",
@@ -64,24 +60,19 @@ Return ONLY a JSON object, no prose, with these keys:
 }
 """
 
+# Keys a scene may carry: narration and video_prompt come from the LLM;
+# clip / image / audio are file paths filled in by the media step.
+SCENE_KEYS = ("video_prompt", "clip", "image", "audio")
+
 
 def _clean_scene(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, str):
         raw = {"narration": raw}
     scene: Dict[str, Any] = {"narration": str(raw.get("narration", "")).strip()}
-    props = [str(p).strip() for p in raw.get("props") or [] if str(p).strip()]
-    if props:
-        scene["props"] = props[:3]
-    stamp = str(raw.get("stamp") or "").strip()
-    if stamp:
-        scene["stamp"] = stamp
-    if raw.get("motion") in MOTIONS:
-        scene["motion"] = raw["motion"]
-    if raw.get("bg") in BACKGROUNDS:
-        scene["bg"] = raw["bg"]
-    for key in ("image", "image_prompt"):
-        if raw.get(key):
-            scene[key] = str(raw[key])
+    for key in SCENE_KEYS:
+        value = str(raw.get(key) or "").strip()
+        if value:
+            scene[key] = value
     return scene
 
 
@@ -89,9 +80,11 @@ def _clean_scene(raw: Any) -> Dict[str, Any]:
 class Script:
     """A Short's script.
 
-    ``to_dict()`` is the renderer input: ``title``, ``hook`` (the twist line,
-    same as the first scene's narration) and ``scenes`` with optional
-    ``props`` / ``stamp`` / ``motion`` / ``bg`` per scene.
+    ``to_dict()`` is the renderer input: ``title``, ``on_screen_title``,
+    ``hook`` (the twist line, same as the first scene's narration) and
+    ``scenes`` with ``narration``, ``video_prompt`` and, once the media step
+    has run, ``clip`` or ``image`` and ``audio`` file paths. An optional
+    script-level ``music`` path is added by the media step.
     """
 
     topic: str
@@ -100,6 +93,7 @@ class Script:
     scenes: List[Dict[str, Any]]
     description: str = ""
     tags: List[str] = field(default_factory=list)
+    music: str = ""
 
     @property
     def lines(self) -> List[str]:
@@ -132,6 +126,7 @@ class Script:
             scenes=[sc for sc in scenes if sc["narration"]],
             description=str(d.get("description", "")).strip(),
             tags=[str(x).strip() for x in d.get("tags", []) if str(x).strip()],
+            music=str(d.get("music") or "").strip(),
         )
 
     def save(self, out_dir: Path) -> Path:
@@ -194,8 +189,9 @@ def validate(script: Script) -> List[str]:
         problems.append(f"{wc} words, need {MIN_WORDS}-{MAX_WORDS}")
     if script.lines and len(script.lines[0].split()) > 14:
         problems.append("first line (the twist) is longer than 14 words")
-    if script.scenes and not any("props" in sc for sc in script.scenes):
-        problems.append("no scene has props; add 1 to 3 emoji per scene")
+    missing = [i + 1 for i, sc in enumerate(script.scenes) if "video_prompt" not in sc]
+    if missing:
+        problems.append(f"scenes {missing} have no video_prompt")
     return problems
 
 

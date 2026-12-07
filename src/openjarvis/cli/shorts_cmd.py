@@ -53,7 +53,7 @@ def topics_add(topic: Tuple[str, ...]) -> None:
 @click.option("--topic", default=None, help="Topic to use (default: next in queue).")
 @click.option(
     "--until",
-    type=click.Choice(["script", "render", "upload"]),
+    type=click.Choice(["script", "media", "render", "upload"]),
     default="upload",
     show_default=True,
     help="Stop after this stage.",
@@ -64,12 +64,14 @@ def topics_add(topic: Tuple[str, ...]) -> None:
     default="private",
     show_default=True,
 )
+@click.option("--media", default=None, help="module:function fetching footage.")
 @click.option("--renderer", default=None, help="module:function for rendering.")
 @click.option("--uploader", default=None, help="module:function for uploading.")
 def shorts_run(
     topic: Optional[str],
     until: str,
     privacy: str,
+    media: Optional[str],
     renderer: Optional[str],
     uploader: Optional[str],
 ) -> None:
@@ -82,6 +84,7 @@ def shorts_run(
             topic=topic,
             until=until,
             privacy=privacy,
+            media=media,
             renderer=renderer,
             uploader=uploader,
         )

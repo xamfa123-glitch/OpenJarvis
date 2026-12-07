@@ -1,8 +1,13 @@
 """Chain topic -> script -> render -> upload into one run.
 
-Render and upload are pluggable so the pieces built separately can be
-dropped in without changing this file. Each is a ``module:function`` path:
+Media, render and upload are pluggable so the pieces built separately can
+be dropped in without changing this file. Each is a ``module:function`` path:
 
+* media (optional): ``fetch_media(script: dict, out_dir: Path) -> dict``
+  fills each scene's ``clip`` / ``image`` / ``audio`` paths (and optional
+  script-level ``music``), e.g. from Artlist generations of ``video_prompt``.
+  Not set by default; the renderer then falls back to Kokoro voice-over and
+  a dark plate (dry runs only).
 * render: ``render_short(script: dict, out_path: Path) -> Path``
   (``script`` is ``Script.to_dict()``; it must write an MP4 to ``out_path``)
 * upload: ``upload_short(video_path: Path, title: str, description: str,
@@ -10,8 +15,8 @@ dropped in without changing this file. Each is a ``module:function`` path:
 
 Defaults are ``openjarvis.shorts.render:render_short`` and
 ``openjarvis.shorts.upload:upload_short``; override with the
-``JARVIS_SHORTS_RENDERER`` / ``JARVIS_SHORTS_UPLOADER`` env vars or the
-``--renderer`` / ``--uploader`` CLI options.
+``JARVIS_SHORTS_MEDIA`` / ``JARVIS_SHORTS_RENDERER`` / ``JARVIS_SHORTS_UPLOADER``
+env vars or the ``--media`` / ``--renderer`` / ``--uploader`` CLI options.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ from typing import Any, Callable, Dict, Optional
 from openjarvis.shorts.script import AskFn, Script, default_ask, write_script
 from openjarvis.shorts.topics import TopicBank
 
-STAGES = ("script", "render", "upload")
+STAGES = ("script", "media", "render", "upload")
 DEFAULT_RENDERER = "openjarvis.shorts.render:render_short"
 DEFAULT_UPLOADER = "openjarvis.shorts.upload:upload_short"
 
@@ -54,7 +59,7 @@ def resolve(spec: str, stage: str) -> Callable[..., Any]:
         if exc.name and module_name.startswith(exc.name):
             raise StageNotReady(
                 f"No {stage} step installed ({spec}). Run with "
-                f"--until {STAGES[STAGES.index(stage) - 1]} or plug one in."
+                f"--until {'render' if stage == 'upload' else 'script'} or plug one in."
             ) from exc
         raise
     try:
@@ -97,6 +102,7 @@ def run_pipeline(
     ask: Optional[AskFn] = None,
     renderer: Optional[str] = None,
     uploader: Optional[str] = None,
+    media: Optional[str] = None,
 ) -> RunResult:
     """Run the pipeline up to and including stage *until*.
 
@@ -125,8 +131,19 @@ def run_pipeline(
     result.script = script
     result.stages_done.append("script")
 
-    # 2. Render
-    if until in ("render", "upload"):
+    stage_index = STAGES.index(until)
+
+    # 2. Media (optional): fetch footage / voice-over files per scene
+    media_spec = media or os.environ.get("JARVIS_SHORTS_MEDIA")
+    if stage_index >= 1 and media_spec:
+        fetch = resolve(media_spec, "media")
+        script = Script.from_dict({**fetch(script.to_dict(), out_dir), "topic": topic})
+        script.save(out_dir)
+        result.script = script
+        result.stages_done.append("media")
+
+    # 3. Render
+    if stage_index >= 2:
         render = resolve(
             renderer or os.environ.get("JARVIS_SHORTS_RENDERER", DEFAULT_RENDERER),
             "render",
@@ -137,7 +154,7 @@ def run_pipeline(
         result.video_path = video
         result.stages_done.append("render")
 
-    # 3. Upload
+    # 4. Upload
     if until == "upload":
         upload = resolve(
             uploader or os.environ.get("JARVIS_SHORTS_UPLOADER", DEFAULT_UPLOADER),
@@ -168,8 +185,8 @@ def run_pipeline(
 def run_from_task_metadata(meta: Dict[str, Any], system: Any = None) -> str:
     """Scheduler entry point for tasks with ``metadata.action == 'shorts_run'``.
 
-    Recognised keys: ``topic``, ``until``, ``privacy``, ``renderer``,
-    ``uploader``. Uses *system* for the LLM when the scheduler has one.
+    Recognised keys: ``topic``, ``until``, ``privacy``, ``media``,
+    ``renderer``, ``uploader``. Uses *system* for the LLM when the scheduler has one.
     """
     ask: Optional[AskFn] = None
     if system is not None:
@@ -187,5 +204,6 @@ def run_from_task_metadata(meta: Dict[str, Any], system: Any = None) -> str:
         ask=ask,
         renderer=meta.get("renderer"),
         uploader=meta.get("uploader"),
+        media=meta.get("media"),
     )
     return json.dumps(result.summary(), ensure_ascii=False)
